@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { Theme, Payment, Settings, Profile } from '../types';
+import { Theme, Payment, Settings, Profile, HostingPackage, HostingOrder } from '../types';
 
 /**
  * ==============================================================================
@@ -34,11 +34,65 @@ export const DEFAULT_SETTINGS: Settings = {
   id: 1,
   bkash_number: '01647651231',
   nagad_number: '01647651231',
+  hosting_bkash_number: '01647651231',
+  hosting_nagad_number: '01647651231',
   price: 2990,
   unlock_title: '৫০+ Laravel ওয়েবসাইট আনলক করুন',
   video_url: '',
   brand_name: 'Nexbit Live'
 };
+
+// Netlify Premium Hosting 3 Packages
+export const HOSTING_PACKAGES: HostingPackage[] = [
+  {
+    id: 'starter-5gb',
+    name: 'Netlify স্টার্টার ৫ জিবি',
+    storage_label: '5 GB',
+    storage_gb: 5,
+    price: 999,
+    duration_label: '১ বছর মেয়াদ',
+    popular: false,
+    features: [
+      'সুপার ফাস্ট গ্লোবাল CDN',
+      '৯৯.৯% আপটাইম গ্যারান্টি',
+      'গ্লোবাল এজ নেটওয়ার্ক',
+      'ফ্রি SSL সার্টিফিকেট',
+      '১ বছরের সম্পূর্ণ সাপোর্ট'
+    ]
+  },
+  {
+    id: 'pro-10gb',
+    name: 'Netlify প্রো ১০ জিবি',
+    storage_label: '10 GB',
+    storage_gb: 10,
+    price: 1499,
+    duration_label: '১ বছর মেয়াদ',
+    popular: true,
+    features: [
+      'সুপার ফাস্ট গ্লোবাল CDN',
+      '৯৯.৯% আপটাইম গ্যারান্টি',
+      'গ্লোবাল এজ নেটওয়ার্ক',
+      'ফ্রি SSL সার্টিফিকেট',
+      '১ বছরের সম্পূর্ণ সাপোর্ট'
+    ]
+  },
+  {
+    id: 'ultra-30gb',
+    name: 'Netlify আল্ট্রা ৩০ জিবি',
+    storage_label: '30 GB',
+    storage_gb: 30,
+    price: 2999,
+    duration_label: '১ বছর মেয়াদ',
+    popular: false,
+    features: [
+      'সুপার ফাস্ট গ্লোবাল CDN',
+      '৯৯.৯% আপটাইম গ্যারান্টি',
+      'গ্লোবাল এজ নেটওয়ার্ক',
+      'ফ্রি SSL সার্টিফিকেট',
+      '১ বছরের সম্পূর্ণ সাপোর্ট'
+    ]
+  }
+];
 
 // Initial 8 themes matching the reference pictures
 export const INITIAL_THEMES: Theme[] = [
@@ -244,3 +298,5 @@ export const INITIAL_PROFILES: Profile[] = [
     created_at: new Date().toISOString()
   }
 ];
+
+export const INITIAL_HOSTING_ORDERS: HostingOrder[] = [];

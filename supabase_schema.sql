@@ -195,6 +195,45 @@ CREATE POLICY "Admins can upload theme zips"
 ON storage.objects FOR INSERT
 WITH CHECK (bucket_id = 'theme-zips' AND public.is_admin());
 
+-- Settings-এ হোস্টিং পেমেন্ট নম্বর কলাম যুক্ত করা
+ALTER TABLE public.settings
+  ADD COLUMN IF NOT EXISTS hosting_bkash_number TEXT DEFAULT '01647651231',
+  ADD COLUMN IF NOT EXISTS hosting_nagad_number TEXT DEFAULT '01647651231';
+
+-- ১০. Hosting Orders টেবিল তৈরি (Netlify প্রিমিয়াম হোস্টিং ও ১ বছরের মেয়াদ)
+CREATE TABLE IF NOT EXISTS public.hosting_orders (
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    user_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
+    package_id TEXT NOT NULL,
+    package_name TEXT NOT NULL,
+    storage_gb INT NOT NULL,
+    amount NUMERIC NOT NULL,
+    method TEXT NOT NULL CHECK (method IN ('bkash', 'nagad')),
+    sender_number TEXT NOT NULL,
+    trx_id TEXT NOT NULL UNIQUE,
+    domain_or_note TEXT,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+    admin_note TEXT,
+    activated_at TIMESTAMPTZ,
+    expires_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    reviewed_at TIMESTAMPTZ
+);
+
+ALTER TABLE public.hosting_orders ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Users can view own hosting orders or admin view all"
+ON public.hosting_orders FOR SELECT
+USING (auth.uid() = user_id OR public.is_admin());
+
+CREATE POLICY "Authenticated users can submit hosting orders"
+ON public.hosting_orders FOR INSERT
+WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Only admins can update hosting orders"
+ON public.hosting_orders FOR UPDATE
+USING (public.is_admin());
+
 CREATE POLICY "Users with approved payments can read theme zips"
 ON storage.objects FOR SELECT
 USING (

@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { Profile, Payment } from '../types';
+import { Profile, Payment, HostingOrder } from '../types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
-import { fetchUserPayments } from '../services/dataService';
+import { fetchUserPayments, fetchUserHostingOrders } from '../services/dataService';
 
 interface AuthContextType {
   user: Profile | null;
@@ -9,10 +9,15 @@ interface AuthContextType {
   isAdmin: boolean;
   hasApprovedPayment: boolean;
   userPayments: Payment[];
+  userHostingOrders: HostingOrder[];
+  activeHostingOrder: HostingOrder | null;
+  hasActiveHosting: boolean;
+  hostingDaysRemaining: number;
   login: (email: string, pass: string) => Promise<{ success: boolean; error?: string }>;
   signUp: (email: string, pass: string, fullName: string, phone: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
   refreshPayments: () => Promise<void>;
+  refreshHostingOrders: () => Promise<void>;
   refreshUserRole: () => Promise<void>;
 }
 
@@ -22,6 +27,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [userPayments, setUserPayments] = useState<Payment[]>([]);
+  const [userHostingOrders, setUserHostingOrders] = useState<HostingOrder[]>([]);
 
   // Function to strictly fetch user profile and role from the profiles table
   const fetchProfileAndRole = async (userId: string, emailFallback?: string): Promise<Profile | null> => {
@@ -83,8 +89,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  // Load user hosting orders and check 1-year validity
+  const refreshHostingOrders = async () => {
+    if (!user) {
+      setUserHostingOrders([]);
+      return;
+    }
+    try {
+      const orders = await fetchUserHostingOrders(user.id);
+      setUserHostingOrders(orders);
+    } catch (e) {
+      console.error('Failed to load user hosting orders', e);
+    }
+  };
+
   useEffect(() => {
     refreshPayments();
+    refreshHostingOrders();
   }, [user?.id]);
 
   // Initial authentication check
@@ -116,6 +137,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             if (isMounted) {
               setUser(null);
               setUserPayments([]);
+              setUserHostingOrders([]);
             }
           }
         });
@@ -273,6 +295,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
     localStorage.removeItem('nexbit_current_user_id');
     setUserPayments([]);
+    setUserHostingOrders([]);
   };
 
   // Admin access is EXCLUSIVELY based on role === 'admin'
@@ -280,6 +303,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Approved payment gives ZIP download access only, never admin rights
   const hasApprovedPayment = Boolean(userPayments.some((p) => p.status === 'approved'));
+
+  // Active 1-Year Hosting Validity check
+  const nowMs = Date.now();
+  const activeHostingOrder =
+    userHostingOrders.find((o) => {
+      if (o.status !== 'approved') return false;
+      if (!o.expires_at) return true;
+      return new Date(o.expires_at).getTime() > nowMs;
+    }) || null;
+
+  const hasActiveHosting = Boolean(activeHostingOrder);
+  const hostingDaysRemaining = activeHostingOrder?.expires_at
+    ? Math.max(0, Math.ceil((new Date(activeHostingOrder.expires_at).getTime() - nowMs) / (1000 * 60 * 60 * 24)))
+    : 0;
 
   return (
     <AuthContext.Provider
@@ -289,10 +326,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isAdmin,
         hasApprovedPayment,
         userPayments,
+        userHostingOrders,
+        activeHostingOrder,
+        hasActiveHosting,
+        hostingDaysRemaining,
         login,
         signUp,
         logout,
         refreshPayments,
+        refreshHostingOrders,
         refreshUserRole
       }}
     >

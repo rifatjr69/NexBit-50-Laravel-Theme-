@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
-import { ShieldCheck, UserCheck, AlertCircle, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, Loader2 } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -61,19 +61,6 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const handleQuickLogin = async (type: 'admin' | 'user') => {
-    if (type === 'admin') {
-      setEmail('admin@nexbit.live');
-      setPassword('admin123');
-      await login('admin@nexbit.live', 'admin123');
-      navigate('/admin');
-    } else {
-      setEmail('user@nexbit.live');
-      setPassword('user123');
-      await login('user@nexbit.live', 'user123');
-      navigate(redirectPath);
-    }
-  };
 
   return (
     <div className="min-h-[80dvh] flex flex-col justify-center items-center py-8 sm:py-12 px-3 sm:px-6 animate-fade-in-up">
@@ -230,30 +217,6 @@ export const LoginPage: React.FC = () => {
             </button>
           </form>
 
-          {/* Instant Demo Accounts Helper */}
-          <div className="pt-4 border-t border-[#E4E7F0] space-y-2.5">
-            <p className="text-[11px] sm:text-xs text-[#7A819A] text-center font-medium">
-              দ্রুত টেস্ট করতে নিচের যেকোনো বাটনে ট্যাপ করুন:
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('user')}
-                className="py-2.5 px-3 min-h-[48px] bg-slate-50 hover:bg-slate-100 border border-[#E4E7F0] rounded-[10px] text-xs font-semibold text-[#12141C] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <UserCheck className="w-4 h-4 text-blue-600" />
-                <span>সাধারণ ইউজার</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('admin')}
-                className="py-2.5 px-3 min-h-[48px] bg-slate-50 hover:bg-slate-100 border border-[#E4E7F0] rounded-[10px] text-xs font-semibold text-[#12141C] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <ShieldCheck className="w-4 h-4 text-[#14935F]" />
-                <span>অ্যাডমিন ডেমো</span>
-              </button>
-            </div>
-          </div>
         </div>
       </div>
     </div>

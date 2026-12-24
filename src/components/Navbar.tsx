@@ -92,22 +92,30 @@ export const Navbar: React.FC<NavbarProps> = () => {
           </Link>
 
           {/* Desktop Navigation Links (>= md) */}
-          <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-[#4A5068]">
+          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#4A5068]">
             <button
               onClick={() => scrollToSection('themes-section')}
-              className="hover:text-[#12141C] transition-colors cursor-pointer py-2 focus:outline-none focus-visible:underline"
+              className="hover:text-[#12141C] transition-colors cursor-pointer py-2 focus:outline-none focus-visible:underline whitespace-nowrap shrink-0"
             >
               থিম সমূহ
             </button>
+            <Link
+              to="/hosting"
+              className={`hover:text-[#12141C] transition-colors py-2 focus:outline-none focus-visible:underline whitespace-nowrap shrink-0 ${
+                location.pathname === '/hosting' ? 'text-[#008A7E] font-bold' : ''
+              }`}
+            >
+              হোস্টিং
+            </Link>
             <button
               onClick={() => scrollToSection('video-setup-section')}
-              className="hover:text-[#12141C] transition-colors cursor-pointer py-2 focus:outline-none focus-visible:underline"
+              className="hover:text-[#12141C] transition-colors cursor-pointer py-2 focus:outline-none focus-visible:underline whitespace-nowrap shrink-0"
             >
               কীভাবে সেটআপ করবেন
             </button>
             <button
               onClick={() => scrollToSection('pricing-section')}
-              className="hover:text-[#12141C] transition-colors cursor-pointer py-2 focus:outline-none focus-visible:underline"
+              className="hover:text-[#12141C] transition-colors cursor-pointer py-2 focus:outline-none focus-visible:underline whitespace-nowrap shrink-0"
             >
               দাম
             </button>
@@ -127,15 +135,19 @@ export const Navbar: React.FC<NavbarProps> = () => {
                   </Link>
                 )}
 
-                {/* User Avatar & Name */}
-                <div className="flex items-center gap-2 px-3 py-1.5 bg-white border border-[#E4E7F0] rounded-[10px] min-h-[44px]">
-                  <div className="w-6 h-6 rounded-full bg-[#FDE9E7] text-[#E8473F] font-semibold text-xs flex items-center justify-center">
+                {/* User Avatar & Name -> Link to Profile */}
+                <Link
+                  to="/profile"
+                  className="flex items-center gap-2 px-3 py-1.5 bg-white border border-[#E4E7F0] hover:border-[#12141C] rounded-[10px] min-h-[44px] transition-colors"
+                  title="আমার প্রোফাইল ও হোস্টিং মেয়াদ"
+                >
+                  <div className="w-6 h-6 rounded-full bg-[#FDE9E7] text-[#E8473F] font-semibold text-xs flex items-center justify-center shrink-0">
                     {getFirstLetter(user.full_name)}
                   </div>
                   <span className="text-sm font-medium text-[#12141C] max-w-[120px] truncate">
                     {user.full_name || 'ইউজারের নাম'}
                   </span>
-                </div>
+                </Link>
 
                 {/* Logout Button */}
                 <button
@@ -226,6 +238,14 @@ export const Navbar: React.FC<NavbarProps> = () => {
                   <span>থিম সমূহ</span>
                   <ChevronRight className="w-4 h-4 text-slate-400" />
                 </button>
+                <Link
+                  to="/hosting"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-full flex items-center justify-between px-4 py-3.5 min-h-[48px] rounded-[10px] text-base font-semibold text-[#12141C] hover:bg-slate-50 active:bg-slate-100 transition-colors text-left"
+                >
+                  <span>Netlify হোস্টিং</span>
+                  <ChevronRight className="w-4 h-4 text-slate-400" />
+                </Link>
                 <button
                   type="button"
                   onClick={() => scrollToSection('video-setup-section')}
@@ -249,15 +269,22 @@ export const Navbar: React.FC<NavbarProps> = () => {
             <div className="p-4 border-t border-[#E4E7F0] bg-[#F8FAFC] space-y-3">
               {user ? (
                 <div className="space-y-2.5">
-                  <div className="flex items-center gap-3 p-3 bg-white border border-[#E4E7F0] rounded-[12px]">
-                    <div className="w-10 h-10 rounded-full bg-[#FDE9E7] text-[#E8473F] font-bold text-sm flex items-center justify-center shrink-0">
-                      {getFirstLetter(user.full_name)}
+                  <Link
+                    to="/profile"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="flex items-center justify-between gap-3 p-3 bg-white border border-[#E4E7F0] hover:border-[#12141C] rounded-[12px] transition-colors"
+                  >
+                    <div className="flex items-center gap-3 overflow-hidden">
+                      <div className="w-10 h-10 rounded-full bg-[#FDE9E7] text-[#E8473F] font-bold text-sm flex items-center justify-center shrink-0">
+                        {getFirstLetter(user.full_name)}
+                      </div>
+                      <div className="overflow-hidden">
+                        <p className="text-sm font-bold text-[#12141C] truncate">{user.full_name}</p>
+                        <p className="text-xs text-[#7A819A] truncate">{user.email}</p>
+                      </div>
                     </div>
-                    <div className="overflow-hidden">
-                      <p className="text-sm font-bold text-[#12141C] truncate">{user.full_name}</p>
-                      <p className="text-xs text-[#7A819A] truncate">{user.email}</p>
-                    </div>
-                  </div>
+                    <User className="w-4 h-4 text-[#7A819A] shrink-0" />
+                  </Link>
 
                   {isAdmin && (
                     <Link

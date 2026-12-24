@@ -289,6 +289,7 @@ export const ThemeDetailPage: React.FC = () => {
             <ExternalLink className="w-4 h-4 text-[#E8473F]" />
           </button>
         </div>
+
       </div>
 
       {/* ------------------------------------------------------------------ */}

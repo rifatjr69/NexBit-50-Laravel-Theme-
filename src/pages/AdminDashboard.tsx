@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import { useToast } from '../context/ToastContext';
-import { Theme, Payment } from '../types';
+import { Theme, Payment, HostingOrder } from '../types';
 import {
   fetchThemes,
   createTheme,
@@ -11,6 +11,8 @@ import {
   deleteTheme,
   fetchAllPayments,
   updatePaymentStatus,
+  fetchAllHostingOrders,
+  updateHostingOrderStatus,
   uploadThemeThumbnailFile,
   uploadThemeGalleryFile,
   uploadThemeZipFile,
@@ -51,7 +53,8 @@ import {
   Play,
   Video,
   VideoOff,
-  Menu
+  Menu,
+  Server
 } from 'lucide-react';
 
 interface GalleryItem {
@@ -90,7 +93,7 @@ export const AdminDashboard: React.FC = () => {
   const { settings, updateSettings } = useSettings();
   const { showToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'themes' | 'payments' | 'settings'>('themes');
+  const [activeTab, setActiveTab] = useState<'overview' | 'themes' | 'payments' | 'hosting' | 'settings'>('themes');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   // ---------------------------------------------------------------------------
@@ -145,9 +148,19 @@ export const AdminDashboard: React.FC = () => {
   const [selectedPaymentForReject, setSelectedPaymentForReject] = useState<Payment | null>(null);
   const [rejectReason, setRejectReason] = useState('TrxID মেলেনি, সঠিক TrxID দিয়ে আবার জমা দিন।');
 
+  // ---------------------------------------------------------------------------
+  // Hosting Orders state
+  // ---------------------------------------------------------------------------
+  const [hostingOrders, setHostingOrders] = useState<HostingOrder[]>([]);
+  const [hostingLoading, setHostingLoading] = useState(true);
+  const [hostingFilter, setHostingFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+  const [hostingSearch, setHostingSearch] = useState('');
+  const [rejectHostingModalOpen, setRejectHostingModalOpen] = useState(false);
+  const [selectedHostingForReject, setSelectedHostingForReject] = useState<HostingOrder | null>(null);
+
   // Lock body scroll when mobile sidebar drawer or dialogs are open
   useEffect(() => {
-    if (mobileSidebarOpen || deleteThemeTarget || rejectModalOpen) {
+    if (mobileSidebarOpen || deleteThemeTarget || rejectModalOpen || rejectHostingModalOpen) {
       document.body.style.overflow = 'hidden';
     } else {
       document.body.style.overflow = '';
@@ -155,7 +168,7 @@ export const AdminDashboard: React.FC = () => {
     return () => {
       document.body.style.overflow = '';
     };
-  }, [mobileSidebarOpen, deleteThemeTarget, rejectModalOpen]);
+  }, [mobileSidebarOpen, deleteThemeTarget, rejectModalOpen, rejectHostingModalOpen]);
 
   // Handle ESC key for mobile drawer and dialogs
   useEffect(() => {
@@ -164,11 +177,12 @@ export const AdminDashboard: React.FC = () => {
         if (mobileSidebarOpen) setMobileSidebarOpen(false);
         if (deleteThemeTarget) setDeleteThemeTarget(null);
         if (rejectModalOpen) setRejectModalOpen(false);
+        if (rejectHostingModalOpen) setRejectHostingModalOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [mobileSidebarOpen, deleteThemeTarget, rejectModalOpen]);
+  }, [mobileSidebarOpen, deleteThemeTarget, rejectModalOpen, rejectHostingModalOpen]);
 
   // ---------------------------------------------------------------------------
   // Settings form states
@@ -176,6 +190,8 @@ export const AdminDashboard: React.FC = () => {
   const [settingsForm, setSettingsForm] = useState({
     bkash_number: settings.bkash_number || '',
     nagad_number: settings.nagad_number || '',
+    hosting_bkash_number: settings.hosting_bkash_number || settings.bkash_number || '',
+    hosting_nagad_number: settings.hosting_nagad_number || settings.nagad_number || '',
     price: settings.price || 2990,
     unlock_title: settings.unlock_title || '',
     brand_name: settings.brand_name || 'Nexbit Live',
@@ -193,6 +209,8 @@ export const AdminDashboard: React.FC = () => {
     setSettingsForm({
       bkash_number: settings.bkash_number || '',
       nagad_number: settings.nagad_number || '',
+      hosting_bkash_number: settings.hosting_bkash_number || settings.bkash_number || '',
+      hosting_nagad_number: settings.hosting_nagad_number || settings.nagad_number || '',
       price: settings.price || 2990,
       unlock_title: settings.unlock_title || '',
       brand_name: settings.brand_name || 'Nexbit Live',
@@ -203,17 +221,22 @@ export const AdminDashboard: React.FC = () => {
   const loadData = async () => {
     setThemesLoading(true);
     setPaymentsLoading(true);
+    setHostingLoading(true);
     try {
       const loadedThemes = await fetchThemes(true);
       setThemes(loadedThemes);
 
       const loadedPayments = await fetchAllPayments();
       setPayments(loadedPayments);
+
+      const loadedHostingOrders = await fetchAllHostingOrders();
+      setHostingOrders(loadedHostingOrders);
     } catch (e) {
       console.error('Error loading admin data', e);
     } finally {
       setThemesLoading(false);
       setPaymentsLoading(false);
+      setHostingLoading(false);
     }
   };
 
@@ -497,7 +520,7 @@ export const AdminDashboard: React.FC = () => {
     setEditingThemeId(t.id);
     setName(t.name);
     setCategory(t.category || 'ই-কমার্স');
-    setDescription(t.description || '');
+    setDescription(t.description || (t as any).short_description || '');
     setPreviewUrl(t.preview_url || '');
     setIsActive(t.is_active);
 
@@ -572,6 +595,34 @@ export const AdminDashboard: React.FC = () => {
     setSelectedPaymentForReject(null);
   };
 
+  // Hosting Order Handlers (Grants 1-Year Validity on Approval)
+  const handleApproveHostingOrder = async (order: HostingOrder) => {
+    const res = await updateHostingOrderStatus(order.id, 'approved');
+    if (res) {
+      setHostingOrders((prev) => prev.map((item) => (item.id === order.id ? { ...item, ...res } : item)));
+      showToast(`${order.storage_gb} GB হোস্টিং অর্ডার অনুমোদিত হয়েছে (১ বছর মেয়াদ সক্রিয়)।`, 'success');
+    }
+  };
+
+  const openRejectHostingDialog = (order: HostingOrder) => {
+    setSelectedHostingForReject(order);
+    setRejectReason('TrxID মেলেনি, সঠিক TrxID দিয়ে আবার জমা দিন।');
+    setRejectHostingModalOpen(true);
+  };
+
+  const handleConfirmRejectHosting = async () => {
+    if (!selectedHostingForReject) return;
+    const res = await updateHostingOrderStatus(selectedHostingForReject.id, 'rejected', rejectReason);
+    if (res) {
+      setHostingOrders((prev) =>
+        prev.map((item) => (item.id === selectedHostingForReject.id ? { ...item, ...res } : item))
+      );
+      showToast('হোস্টিং অর্ডার বাতিল করা হয়েছে।', 'info');
+    }
+    setRejectHostingModalOpen(false);
+    setSelectedHostingForReject(null);
+  };
+
   // Settings Handlers
   const [savingVideo, setSavingVideo] = useState(false);
 
@@ -580,6 +631,8 @@ export const AdminDashboard: React.FC = () => {
     const success = await updateSettings({
       bkash_number: settingsForm.bkash_number.trim(),
       nagad_number: settingsForm.nagad_number.trim(),
+      hosting_bkash_number: settingsForm.hosting_bkash_number.trim(),
+      hosting_nagad_number: settingsForm.hosting_nagad_number.trim(),
       price: Number(settingsForm.price),
       unlock_title: settingsForm.unlock_title.trim(),
       brand_name: settingsForm.brand_name.trim(),
@@ -610,10 +663,11 @@ export const AdminDashboard: React.FC = () => {
   };
 
   const pendingCount = payments.filter((p) => p.status === 'pending').length;
+  const pendingHostingCount = hostingOrders.filter((o) => o.status === 'pending').length;
   const totalThemes = themes.length;
-  const totalRevenue = payments
-    .filter((p) => p.status === 'approved')
-    .reduce((sum, p) => sum + (p.amount || 2990), 0);
+  const totalRevenue =
+    payments.filter((p) => p.status === 'approved').reduce((sum, p) => sum + (p.amount || 2990), 0) +
+    hostingOrders.filter((o) => o.status === 'approved').reduce((sum, o) => sum + (o.amount || 0), 0);
 
   const filteredThemes = themes.filter((t) => {
     if (selectedThemeCatFilter !== 'সব' && t.category !== selectedThemeCatFilter) return false;
@@ -632,6 +686,20 @@ export const AdminDashboard: React.FC = () => {
       const matchName = p.user?.full_name?.toLowerCase().includes(q) || false;
       const matchEmail = p.user?.email?.toLowerCase().includes(q) || false;
       return matchTrx || matchPhone || matchName || matchEmail;
+    }
+    return true;
+  });
+
+  const filteredHostingOrders = hostingOrders.filter((o) => {
+    if (hostingFilter !== 'all' && o.status !== hostingFilter) return false;
+    if (hostingSearch.trim()) {
+      const q = hostingSearch.toLowerCase();
+      const matchTrx = o.trx_id.toLowerCase().includes(q);
+      const matchPhone = o.sender_number.includes(q);
+      const matchName = o.user?.full_name?.toLowerCase().includes(q) || false;
+      const matchEmail = o.user?.email?.toLowerCase().includes(q) || false;
+      const matchDomain = o.domain_or_note?.toLowerCase().includes(q) || false;
+      return matchTrx || matchPhone || matchName || matchEmail || matchDomain;
     }
     return true;
   });
@@ -760,6 +828,28 @@ export const AdminDashboard: React.FC = () => {
 
                 <button
                   onClick={() => {
+                    setActiveTab('hosting');
+                    setMobileSidebarOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between px-3.5 py-3 rounded-[10px] text-sm font-semibold transition-all min-h-[48px] cursor-pointer ${
+                    activeTab === 'hosting'
+                      ? 'bg-white/10 text-white shadow-xs'
+                      : 'text-slate-400 hover:text-white hover:bg-white/5'
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <Server className="w-5 h-5 text-[#00AD9F]" />
+                    <span>হোস্টিং অর্ডার</span>
+                  </div>
+                  {pendingHostingCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#00AD9F] text-white text-[11px] font-bold">
+                      {toBengaliNumber(pendingHostingCount)}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  onClick={() => {
                     setActiveTab('settings');
                     setMobileSidebarOpen(false);
                   }}
@@ -862,6 +952,25 @@ export const AdminDashboard: React.FC = () => {
               {pendingCount > 0 && (
                 <span className="px-2 py-0.5 rounded-full bg-[#E8473F] text-white text-[11px] font-bold">
                   {toBengaliNumber(pendingCount)}
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => setActiveTab('hosting')}
+              className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-[10px] text-sm font-semibold transition-all cursor-pointer ${
+                activeTab === 'hosting'
+                  ? 'bg-white/10 text-white shadow-xs'
+                  : 'text-slate-400 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <Server className="w-4 h-4 text-[#00AD9F]" />
+                <span>হোস্টিং অর্ডার</span>
+              </div>
+              {pendingHostingCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-[#00AD9F] text-white text-[11px] font-bold">
+                  {toBengaliNumber(pendingHostingCount)}
                 </span>
               )}
             </button>
@@ -1531,7 +1640,7 @@ export const AdminDashboard: React.FC = () => {
                               <div>
                                 <p className="font-bold text-sm text-[#12141C]">{t.name}</p>
                                 <p className="text-[11px] text-[#7A819A] truncate max-w-[160px]">
-                                  {t.description || 'কোনো বিবরণ নেই'}
+                                  {t.description || (t as any).short_description || 'কোনো বিবরণ নেই'}
                                 </p>
                               </div>
                             </div>
@@ -1801,6 +1910,194 @@ export const AdminDashboard: React.FC = () => {
         )}
 
         {/* ================================================================ */}
+        {/* TAB 3.5: HOSTING ORDERS VERIFICATION (1-YEAR VALIDITY)           */}
+        {/* ================================================================ */}
+        {activeTab === 'hosting' && (
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h1 className="text-2xl font-bold text-[#12141C]">Netlify হোস্টিং অর্ডার যাচাই</h1>
+                <p className="text-xs text-[#7A819A] mt-0.5">
+                  হোস্টিং অর্ডার অনুমোদন করলেই ইউজারের প্রোফাইলে স্বয়ংক্রিয়ভাবে ১ বছরের মেয়াদ সক্রিয় হবে
+                </p>
+              </div>
+
+              <div className="relative min-w-[240px]">
+                <Search className="w-4 h-4 text-[#7A819A] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="TrxID, নম্বর বা ইমেইল খুঁজুন..."
+                  value={hostingSearch}
+                  onChange={(e) => setHostingSearch(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2 bg-white border border-[#E4E7F0] rounded-[10px] text-xs focus:outline-none focus:border-[#12141C]"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => setHostingFilter('all')}
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded-full cursor-pointer transition-colors ${
+                  hostingFilter === 'all'
+                    ? 'bg-[#12141C] text-white'
+                    : 'bg-white text-[#4A5068] border border-[#E4E7F0]'
+                }`}
+              >
+                সব ({toBengaliNumber(hostingOrders.length)})
+              </button>
+              <button
+                onClick={() => setHostingFilter('pending')}
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded-full cursor-pointer transition-colors ${
+                  hostingFilter === 'pending'
+                    ? 'bg-[#12141C] text-white'
+                    : 'bg-white text-[#4A5068] border border-[#E4E7F0]'
+                }`}
+              >
+                অপেক্ষমাণ ({toBengaliNumber(pendingHostingCount)})
+              </button>
+              <button
+                onClick={() => setHostingFilter('approved')}
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded-full cursor-pointer transition-colors ${
+                  hostingFilter === 'approved'
+                    ? 'bg-[#12141C] text-white'
+                    : 'bg-white text-[#4A5068] border border-[#E4E7F0]'
+                }`}
+              >
+                অনুমোদিত ({toBengaliNumber(hostingOrders.filter((o) => o.status === 'approved').length)})
+              </button>
+              <button
+                onClick={() => setHostingFilter('rejected')}
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded-full cursor-pointer transition-colors ${
+                  hostingFilter === 'rejected'
+                    ? 'bg-[#12141C] text-white'
+                    : 'bg-white text-[#4A5068] border border-[#E4E7F0]'
+                }`}
+              >
+                বাতিল ({toBengaliNumber(hostingOrders.filter((o) => o.status === 'rejected').length)})
+              </button>
+            </div>
+
+            <div className="bg-white border border-[#E4E7F0] rounded-[18px] overflow-hidden shadow-xs">
+              {hostingLoading ? (
+                <div className="p-10 text-center text-xs text-[#7A819A]">লোড হচ্ছে...</div>
+              ) : filteredHostingOrders.length === 0 ? (
+                <div className="p-12 text-center text-xs text-[#7A819A]">
+                  কোনো হোস্টিং অর্ডার পাওয়া যায়নি।
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#F8FAFC] border-b border-[#E4E7F0] text-[#7A819A]">
+                      <tr>
+                        <th className="py-3 px-4 font-semibold">ইউজার ও ইমেইল</th>
+                        <th className="py-3 px-4 font-semibold">প্যাকেজ</th>
+                        <th className="py-3 px-4 font-semibold">মেথড</th>
+                        <th className="py-3 px-4 font-semibold">প্রেরকের নম্বর</th>
+                        <th className="py-3 px-4 font-semibold">TrxID</th>
+                        <th className="py-3 px-4 font-semibold">পরিমাণ</th>
+                        <th className="py-3 px-4 font-semibold">১ বছরের মেয়াদ</th>
+                        <th className="py-3 px-4 font-semibold">স্ট্যাটাস</th>
+                        <th className="py-3 px-4 font-semibold text-right">অ্যাকশন</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E4E7F0]">
+                      {filteredHostingOrders.map((o) => (
+                        <tr key={o.id} className="hover:bg-slate-50">
+                          <td className="py-3.5 px-4">
+                            <p className="font-bold text-sm text-[#12141C]">
+                              {o.user?.full_name || 'ইউজার'}
+                            </p>
+                            <p className="text-[11px] text-[#7A819A]">{o.user?.email || 'N/A'}</p>
+                            {o.domain_or_note && (
+                              <p className="text-[10px] text-[#008A7E] font-mono mt-0.5">
+                                নোট: {o.domain_or_note}
+                              </p>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <span className="font-bold text-[#12141C]">{o.storage_gb} GB</span>
+                            <p className="text-[10px] text-[#7A819A]">{o.package_name}</p>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                o.method === 'bkash'
+                                  ? 'bg-[#FDEAF3] text-[#E2136E]'
+                                  : 'bg-[#FEF1E0] text-[#F6921E]'
+                              }`}
+                            >
+                              {o.method === 'bkash' ? 'bKash' : 'Nagad'}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 font-mono font-medium">{o.sender_number}</td>
+                          <td className="py-3.5 px-4 font-mono font-bold text-[#12141C]">{o.trx_id}</td>
+                          <td className="py-3.5 px-4 font-mono font-bold text-[#12141C]">
+                            {formatBengaliCurrency(o.amount)}
+                          </td>
+                          <td className="py-3.5 px-4 text-[#7A819A]">
+                            {o.status === 'approved' && o.expires_at ? (
+                              <span className="text-[#14935F] font-semibold">
+                                {formatBengaliDate(o.expires_at)}
+                              </span>
+                            ) : (
+                              <span>অনুমোদনের পর ১ বছর</span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            {o.status === 'approved' && (
+                              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#E3F5EC] text-[#14935F]">
+                                সক্রিয় (১ বছর)
+                              </span>
+                            )}
+                            {o.status === 'pending' && (
+                              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#FFF3DB] text-[#7A4B00]">
+                                অপেক্ষমাণ
+                              </span>
+                            )}
+                            {o.status === 'rejected' && (
+                              <div>
+                                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#FDE9E7] text-[#B8322B]">
+                                  বাতিল
+                                </span>
+                                {o.admin_note && (
+                                  <p className="text-[10px] text-[#7A819A] mt-1 max-w-[150px] truncate" title={o.admin_note}>
+                                    নোট: {o.admin_note}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-right">
+                            {o.status === 'pending' ? (
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  onClick={() => handleApproveHostingOrder(o)}
+                                  className="px-3 py-1.5 bg-[#14935F] hover:bg-[#10794e] text-white rounded-[8px] text-xs font-semibold cursor-pointer"
+                                >
+                                  অনুমোদন (১ বছর)
+                                </button>
+                                <button
+                                  onClick={() => openRejectHostingDialog(o)}
+                                  className="px-3 py-1.5 bg-[#FDE9E7] hover:bg-[#fbd0cb] text-[#B8322B] rounded-[8px] text-xs font-semibold cursor-pointer"
+                                >
+                                  বাতিল
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-[#7A819A] italic">সম্পন্ন</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================ */}
         {/* TAB 4: SETTINGS                                                  */}
         {/* ================================================================ */}
         {activeTab === 'settings' && (
@@ -1905,7 +2202,52 @@ export const AdminDashboard: React.FC = () => {
                       onChange={(e) => setSettingsForm({ ...settingsForm, nagad_number: e.target.value })}
                       className="w-full px-3.5 py-2.5 rounded-[10px] border border-[#E4E7F0] text-sm text-[#12141C] focus:outline-none focus:border-[#12141C] min-h-[44px] font-mono"
                     />
-                    <p className="text-[11px] text-[#7A819A]">পেমেন্ট পেজে গ্রাহকদের Nagad সেন্ড মানির জন্য প্রদর্শিত হবে।</p>
+                    <p className="text-[11px] text-[#7A819A]">থিম পেমেন্ট পেজে গ্রাহকদের Nagad সেন্ড মানির জন্য প্রদর্শিত হবে।</p>
+                  </div>
+                </div>
+
+                {/* Netlify Hosting Dedicated Payment Numbers */}
+                <div className="pt-4 border-t border-[#E4E7F0] space-y-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#12141C] flex items-center gap-2">
+                      <Server className="w-4 h-4 text-[#00AD9F]" />
+                      <span>Netlify হোস্টিং পেমেন্ট নম্বর (bKash ও Nagad)</span>
+                    </h3>
+                    <p className="text-[11px] text-[#7A819A] mt-0.5">
+                      হোস্টিং পেজে bKash ও Nagad সেন্ড মানির জন্য এই নম্বরগুলো দেখাবে।
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-[#12141C]">
+                        হোস্টিং bKash পার্সোনাল নম্বর
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={settingsForm.hosting_bkash_number}
+                        onChange={(e) =>
+                          setSettingsForm({ ...settingsForm, hosting_bkash_number: e.target.value })
+                        }
+                        className="w-full px-3.5 py-2.5 rounded-[10px] border border-[#E4E7F0] text-sm text-[#12141C] focus:outline-none focus:border-[#12141C] min-h-[44px] font-mono"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-[#12141C]">
+                        হোস্টিং Nagad পার্সোনাল নম্বর
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={settingsForm.hosting_nagad_number}
+                        onChange={(e) =>
+                          setSettingsForm({ ...settingsForm, hosting_nagad_number: e.target.value })
+                        }
+                        className="w-full px-3.5 py-2.5 rounded-[10px] border border-[#E4E7F0] text-sm text-[#12141C] focus:outline-none focus:border-[#12141C] min-h-[44px] font-mono"
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -2159,6 +2501,90 @@ export const AdminDashboard: React.FC = () => {
               <button
                 type="button"
                 onClick={handleConfirmReject}
+                className="px-5 py-2 bg-[#B8322B] hover:bg-[#992822] text-white rounded-lg text-xs font-semibold cursor-pointer"
+              >
+                বাতিল নিশ্চিত করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ------------------------------------------------------------------ */}
+      {/* DIALOG: REJECT HOSTING ORDER                                       */}
+      {/* ------------------------------------------------------------------ */}
+      {rejectHostingModalOpen && selectedHostingForReject && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-[18px] max-w-md w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between pb-2 border-b border-[#E4E7F0]">
+              <h3 className="font-bold text-base text-[#12141C]">
+                হোস্টিং অর্ডার বাতিলের কারণ
+              </h3>
+              <button
+                onClick={() => setRejectHostingModalOpen(false)}
+                className="p-1 hover:bg-slate-100 rounded text-slate-500 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <p className="text-xs text-[#4A5068]">
+                প্যাকেজ: <strong>{selectedHostingForReject.package_name}</strong> · TrxID:{' '}
+                <strong className="font-mono">{selectedHostingForReject.trx_id}</strong>
+              </p>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-[#12141C]">
+                  অ্যাডমিন নোট (গ্রাহককে দেখানো হবে)
+                </label>
+                <textarea
+                  rows={3}
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-[#E4E7F0] text-xs focus:outline-none focus:border-[#12141C]"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <p className="text-[11px] text-[#7A819A]">দ্রুত কারণ নির্বাচন করুন:</p>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setRejectReason('TrxID মেলেনি, সঠিক TrxID দিয়ে আবার জমা দিন।')}
+                    className="px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded text-[10px] text-[#4A5068] cursor-pointer"
+                  >
+                    TrxID মেলেনি
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRejectReason('পেমেন্টের পরিমাণ সঠিক নয়।')}
+                    className="px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded text-[10px] text-[#4A5068] cursor-pointer"
+                  >
+                    পরিমাণ কম
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRejectReason('টাকা একাউন্টে জমা হয়নি।')}
+                    className="px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded text-[10px] text-[#4A5068] cursor-pointer"
+                  >
+                    জমা হয়নি
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E4E7F0]">
+              <button
+                type="button"
+                onClick={() => setRejectHostingModalOpen(false)}
+                className="px-4 py-2 border border-[#E4E7F0] rounded-lg text-xs font-semibold text-[#4A5068] cursor-pointer"
+              >
+                ফিরে যান
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRejectHosting}
                 className="px-5 py-2 bg-[#B8322B] hover:bg-[#992822] text-white rounded-lg text-xs font-semibold cursor-pointer"
               >
                 বাতিল নিশ্চিত করুন

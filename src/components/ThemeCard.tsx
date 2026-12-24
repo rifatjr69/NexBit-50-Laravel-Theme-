@@ -95,31 +95,33 @@ export const ThemeCard: React.FC<ThemeCardProps> = ({ theme }) => {
       </div>
 
       {/* Card Info & Action Badge (Min 48px touch zone) */}
-      <div className="p-4 flex items-center justify-between bg-white min-h-[64px]">
-        <div className="overflow-hidden pr-2">
-          <h3 className="font-bold text-base sm:text-[17px] text-[#12141C] group-hover:text-[#E8473F] transition-colors leading-snug truncate">
-            {theme.name}
-          </h3>
-          <p className="text-xs text-[#7A819A] mt-0.5 font-medium truncate">
-            {theme.category}
-          </p>
-        </div>
+      <div className="p-4 bg-white flex flex-col justify-between gap-2.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="overflow-hidden pr-2">
+            <h3 className="font-bold text-base sm:text-[17px] text-[#12141C] group-hover:text-[#E8473F] transition-colors leading-snug truncate">
+              {theme.name}
+            </h3>
+            <span className="inline-block text-[11px] font-semibold text-[#7A819A] mt-0.5">
+              {theme.category}
+            </span>
+          </div>
 
-        {/* Lock or Download Status Indicator */}
-        <div
-          className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-            hasApprovedPayment
-              ? 'bg-[#E3F5EC] text-[#14935F]'
-              : 'bg-[#F6F7FB] text-[#7A819A] group-hover:bg-[#F0F2F9] group-hover:text-[#12141C]'
-          }`}
-          title={hasApprovedPayment ? 'আনলক করা' : 'লক করা'}
-          aria-label={hasApprovedPayment ? 'ডাউনলোড আনলক' : 'লক'}
-        >
-          {hasApprovedPayment ? (
-            <Download className="w-4 h-4" />
-          ) : (
-            <Lock className="w-4 h-4" />
-          )}
+          {/* Lock or Download Status Indicator */}
+          <div
+            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+              hasApprovedPayment
+                ? 'bg-[#E3F5EC] text-[#14935F]'
+                : 'bg-[#F6F7FB] text-[#7A819A] group-hover:bg-[#F0F2F9] group-hover:text-[#12141C]'
+            }`}
+            title={hasApprovedPayment ? 'আনলক করা' : 'লক করা'}
+            aria-label={hasApprovedPayment ? 'ডাউনলোড আনলক' : 'লক'}
+          >
+            {hasApprovedPayment ? (
+              <Download className="w-4 h-4" />
+            ) : (
+              <Lock className="w-4 h-4" />
+            )}
+          </div>
         </div>
       </div>
     </Link>

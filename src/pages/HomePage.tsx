@@ -7,6 +7,7 @@ import { fetchThemes } from '../services/dataService';
 import { StatsStrip } from '../components/StatsStrip';
 import { ThemeCard } from '../components/ThemeCard';
 import { VideoSection } from '../components/VideoSection';
+import { HostingShowcaseSection } from '../components/HostingShowcaseSection';
 import { UnlockBanner } from '../components/UnlockBanner';
 import { Lock, Download, Sparkles } from 'lucide-react';
 
@@ -271,6 +272,11 @@ export const HomePage: React.FC = () => {
       {/* Video Setup Section                                                */}
       {/* ------------------------------------------------------------------ */}
       <VideoSection />
+
+      {/* ------------------------------------------------------------------ */}
+      {/* Netlify Premium Hosting Section                                    */}
+      {/* ------------------------------------------------------------------ */}
+      <HostingShowcaseSection />
 
       {/* ------------------------------------------------------------------ */}
       {/* Unlock Banner                                                      */}

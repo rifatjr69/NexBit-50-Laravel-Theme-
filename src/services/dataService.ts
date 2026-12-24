@@ -1,11 +1,12 @@
-import { supabase, isSupabaseConfigured, DEFAULT_SETTINGS, INITIAL_THEMES, INITIAL_PAYMENTS, INITIAL_PROFILES } from '../lib/supabase';
-import { Theme, Payment, Settings, Profile } from '../types';
+import { supabase, isSupabaseConfigured, DEFAULT_SETTINGS, INITIAL_THEMES, INITIAL_PAYMENTS, INITIAL_PROFILES, INITIAL_HOSTING_ORDERS } from '../lib/supabase';
+import { Theme, Payment, Settings, Profile, HostingOrder } from '../types';
 
 // Local storage keys for persistent mock data when Supabase is not yet connected
 const STORAGE_KEYS = {
   SETTINGS: 'nexbit_settings',
   THEMES: 'nexbit_themes',
   PAYMENTS: 'nexbit_payments',
+  HOSTING_ORDERS: 'nexbit_hosting_orders',
   PROFILES: 'nexbit_profiles',
   AUTH_USER_ID: 'nexbit_current_user_id'
 };
@@ -72,6 +73,9 @@ export function initMockStorage() {
   if (!localStorage.getItem(STORAGE_KEYS.PAYMENTS)) {
     setLocalData(STORAGE_KEYS.PAYMENTS, INITIAL_PAYMENTS);
   }
+  if (!localStorage.getItem(STORAGE_KEYS.HOSTING_ORDERS)) {
+    setLocalData(STORAGE_KEYS.HOSTING_ORDERS, INITIAL_HOSTING_ORDERS);
+  }
   if (!localStorage.getItem(STORAGE_KEYS.PROFILES)) {
     setLocalData(STORAGE_KEYS.PROFILES, INITIAL_PROFILES);
   }
@@ -81,6 +85,7 @@ export function initMockStorage() {
 // Settings
 // -----------------------------------------------------------------------------
 export async function fetchSettings(): Promise<Settings> {
+  const localStored = getLocalData<Settings>(STORAGE_KEYS.SETTINGS, DEFAULT_SETTINGS);
   if (isSupabaseConfigured) {
     try {
       const { data, error } = await supabase
@@ -91,23 +96,29 @@ export async function fetchSettings(): Promise<Settings> {
       if (!error && data) {
         return {
           ...DEFAULT_SETTINGS,
-          ...data
+          ...localStored,
+          ...data,
+          hosting_bkash_number: (data as any).hosting_bkash_number || localStored.hosting_bkash_number || data.bkash_number || DEFAULT_SETTINGS.bkash_number,
+          hosting_nagad_number: (data as any).hosting_nagad_number || localStored.hosting_nagad_number || data.nagad_number || DEFAULT_SETTINGS.nagad_number
         };
       }
     } catch (e) {
       console.warn('Supabase settings query error, falling back to local', e);
     }
   }
-  return getLocalData<Settings>(STORAGE_KEYS.SETTINGS, DEFAULT_SETTINGS);
+  return {
+    ...DEFAULT_SETTINGS,
+    ...localStored
+  };
 }
 
 export async function saveSettings(updates: Partial<Settings>): Promise<Settings> {
   const current = await fetchSettings();
   const updated: Settings = { ...current, ...updates, id: 1 };
+  setLocalData(STORAGE_KEYS.SETTINGS, updated);
 
   if (isSupabaseConfigured) {
     try {
-      // First try update query which conforms with RLS UPDATE policy on settings
       const { data: updateData, error: updateErr } = await supabase
         .from('settings')
         .update(updates)
@@ -115,26 +126,35 @@ export async function saveSettings(updates: Partial<Settings>): Promise<Settings
         .select()
         .single();
       if (!updateErr && updateData) {
-        setLocalData(STORAGE_KEYS.SETTINGS, updateData);
-        return updateData;
+        const merged = { ...updated, ...updateData };
+        setLocalData(STORAGE_KEYS.SETTINGS, merged);
+        return merged;
       }
 
-      // If update returned error or row 1 doesn't exist yet, attempt upsert
+      // Fallback if hosting_bkash_number / hosting_nagad_number columns don't exist yet in Supabase
+      if (updateErr && (updateErr.message?.includes('hosting_') || updateErr.code === 'PGRST204')) {
+        const { hosting_bkash_number: _hb, hosting_nagad_number: _hn, ...baseUpdates } = updates;
+        if (Object.keys(baseUpdates).length > 0) {
+          await supabase.from('settings').update(baseUpdates).eq('id', 1);
+        }
+        return updated;
+      }
+
       const { data, error } = await supabase
         .from('settings')
         .upsert(updated)
         .select()
         .single();
       if (!error && data) {
-        setLocalData(STORAGE_KEYS.SETTINGS, data);
-        return data;
+        const merged = { ...updated, ...data };
+        setLocalData(STORAGE_KEYS.SETTINGS, merged);
+        return merged;
       }
     } catch (e) {
       console.warn('Supabase settings upsert error, falling back to local', e);
     }
   }
 
-  setLocalData(STORAGE_KEYS.SETTINGS, updated);
   return updated;
 }
 
@@ -150,7 +170,10 @@ export async function fetchThemes(includeInactive = false): Promise<Theme[]> {
       }
       const { data, error } = await query;
       if (!error && data) {
-        return data;
+        return data.map((t: any) => ({
+          ...t,
+          description: t.description || t.short_description || ''
+        }));
       }
     } catch (e) {
       console.warn('Supabase themes query error, falling back to local', e);
@@ -158,10 +181,14 @@ export async function fetchThemes(includeInactive = false): Promise<Theme[]> {
   }
 
   const themes = getLocalData<Theme[]>(STORAGE_KEYS.THEMES, INITIAL_THEMES);
+  const mapped = themes.map((t: any) => ({
+    ...t,
+    description: t.description || t.short_description || ''
+  }));
   if (!includeInactive) {
-    return themes.filter((t) => t.is_active);
+    return mapped.filter((t) => t.is_active);
   }
-  return themes;
+  return mapped;
 }
 
 export async function fetchThemeById(id: string): Promise<Theme | null> {
@@ -173,7 +200,10 @@ export async function fetchThemeById(id: string): Promise<Theme | null> {
         .eq('id', id)
         .single();
       if (!error && data) {
-        return data;
+        return {
+          ...data,
+          description: (data as any).description || (data as any).short_description || ''
+        };
       }
     } catch (e) {
       console.warn('Supabase theme by id error, falling back to local', e);
@@ -181,25 +211,49 @@ export async function fetchThemeById(id: string): Promise<Theme | null> {
   }
 
   const themes = getLocalData<Theme[]>(STORAGE_KEYS.THEMES, INITIAL_THEMES);
-  return themes.find((t) => t.id === id) || null;
+  const found = themes.find((t) => t.id === id);
+  if (!found) return null;
+  return {
+    ...found,
+    description: (found as any).description || (found as any).short_description || ''
+  };
 }
 
 export async function createTheme(themeData: Omit<Theme, 'id' | 'created_at'>): Promise<Theme> {
   const newTheme: Theme = {
     ...themeData,
+    description: themeData.description || themeData.short_description || '',
     id: 'theme-' + Date.now(),
     created_at: new Date().toISOString()
   };
 
   if (isSupabaseConfigured) {
     try {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('themes')
         .insert([newTheme])
         .select()
         .single();
+
+      // Fallback if column description vs short_description
+      if (error && error.message?.includes('description')) {
+        const fallbackTheme: any = { ...newTheme };
+        delete fallbackTheme.description;
+        fallbackTheme.short_description = newTheme.description;
+        const res = await supabase
+          .from('themes')
+          .insert([fallbackTheme])
+          .select()
+          .single();
+        data = res.data;
+        error = res.error;
+      }
+
       if (!error && data) {
-        return data;
+        return {
+          ...data,
+          description: (data as any).description || (data as any).short_description || ''
+        };
       }
     } catch (e) {
       console.warn('Supabase create theme error, falling back to local', e);
@@ -215,14 +269,33 @@ export async function createTheme(themeData: Omit<Theme, 'id' | 'created_at'>): 
 export async function updateTheme(id: string, updates: Partial<Theme>): Promise<Theme | null> {
   if (isSupabaseConfigured) {
     try {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('themes')
         .update(updates)
         .eq('id', id)
         .select()
         .single();
+
+      // If user's Supabase table has column "short_description" instead of "description"
+      if (error && error.message?.includes('description') && updates.description !== undefined) {
+        const fallbackUpdates: any = { ...updates };
+        delete fallbackUpdates.description;
+        fallbackUpdates.short_description = updates.description;
+        const res = await supabase
+          .from('themes')
+          .update(fallbackUpdates)
+          .eq('id', id)
+          .select()
+          .single();
+        data = res.data;
+        error = res.error;
+      }
+
       if (!error && data) {
-        return data;
+        return {
+          ...data,
+          description: (data as any).description || (data as any).short_description || ''
+        };
       }
     } catch (e) {
       console.warn('Supabase update theme error, falling back to local', e);
@@ -233,7 +306,11 @@ export async function updateTheme(id: string, updates: Partial<Theme>): Promise<
   const index = themes.findIndex((t) => t.id === id);
   if (index === -1) return null;
 
-  const updatedTheme = { ...themes[index], ...updates };
+  const updatedTheme = {
+    ...themes[index],
+    ...updates,
+    description: updates.description ?? (themes[index] as any).description ?? (themes[index] as any).short_description ?? ''
+  };
   themes[index] = updatedTheme;
   setLocalData(STORAGE_KEYS.THEMES, themes);
   return updatedTheme;
@@ -678,4 +755,210 @@ Nexbit Live (সর্বস্বত্ব সংরক্ষিত)
 `;
   const blob = new Blob([sampleReadme], { type: 'application/octet-stream' });
   return URL.createObjectURL(blob);
+}
+
+// -----------------------------------------------------------------------------
+// Netlify Hosting Orders (1-Year Validity)
+// -----------------------------------------------------------------------------
+export async function fetchAllHostingOrders(): Promise<HostingOrder[]> {
+  if (isSupabaseConfigured) {
+    try {
+      const { data, error } = await supabase
+        .from('hosting_orders')
+        .select('*, profiles(full_name, email, phone)')
+        .order('created_at', { ascending: false });
+
+      if (!error && data) {
+        return data.map((o: any) => ({
+          ...o,
+          user: o.profiles
+            ? {
+                full_name: o.profiles.full_name,
+                email: o.profiles.email,
+                phone: o.profiles.phone
+              }
+            : undefined
+        }));
+      }
+    } catch (e) {
+      console.warn('Supabase hosting orders query error, falling back to local', e);
+    }
+  }
+
+  return getLocalData<HostingOrder[]>(STORAGE_KEYS.HOSTING_ORDERS, INITIAL_HOSTING_ORDERS);
+}
+
+export async function fetchUserHostingOrders(userId: string): Promise<HostingOrder[]> {
+  if (isSupabaseConfigured) {
+    try {
+      const { data, error } = await supabase
+        .from('hosting_orders')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false });
+
+      if (!error && data) {
+        return data;
+      }
+    } catch (e) {
+      console.warn('Supabase user hosting orders query error, falling back to local', e);
+    }
+  }
+
+  const all = getLocalData<HostingOrder[]>(STORAGE_KEYS.HOSTING_ORDERS, INITIAL_HOSTING_ORDERS);
+  return all.filter((o) => o.user_id === userId);
+}
+
+export async function submitHostingOrder(orderInput: {
+  user_id: string;
+  package_id: string;
+  package_name: string;
+  storage_gb: number;
+  amount: number;
+  method: 'bkash' | 'nagad';
+  sender_number: string;
+  trx_id: string;
+  domain_or_note?: string;
+  user_info?: { full_name?: string; email?: string; phone?: string };
+}): Promise<{ success: boolean; error?: string; order?: HostingOrder }> {
+  const trimmedTrxId = orderInput.trx_id.trim().toUpperCase();
+
+  if (isSupabaseConfigured) {
+    try {
+      const { data: existingHosting } = await supabase
+        .from('hosting_orders')
+        .select('id')
+        .eq('trx_id', trimmedTrxId)
+        .maybeSingle();
+
+      if (existingHosting) {
+        return { success: false, error: 'এই TrxID আগেই জমা দেওয়া হয়েছে।' };
+      }
+
+      const { data: existingPay } = await supabase
+        .from('payments')
+        .select('id')
+        .eq('trx_id', trimmedTrxId)
+        .maybeSingle();
+
+      if (existingPay) {
+        return { success: false, error: 'এই TrxID আগেই ব্যবহার করা হয়েছে।' };
+      }
+
+      const { data, error } = await supabase
+        .from('hosting_orders')
+        .insert([
+          {
+            user_id: orderInput.user_id,
+            package_id: orderInput.package_id,
+            package_name: orderInput.package_name,
+            storage_gb: orderInput.storage_gb,
+            amount: orderInput.amount,
+            method: orderInput.method,
+            sender_number: orderInput.sender_number.trim(),
+            trx_id: trimmedTrxId,
+            domain_or_note: orderInput.domain_or_note?.trim() || '',
+            status: 'pending'
+          }
+        ])
+        .select()
+        .single();
+
+      if (!error && data) {
+        return { success: true, order: data };
+      }
+      if (error && !error.message?.includes('hosting_orders')) {
+        return { success: false, error: error.message };
+      }
+    } catch (e: any) {
+      console.warn('Supabase hosting order insert error, falling back to local', e);
+    }
+  }
+
+  // Local check across payments and hosting orders
+  const allPayments = getLocalData<Payment[]>(STORAGE_KEYS.PAYMENTS, INITIAL_PAYMENTS);
+  const allOrders = getLocalData<HostingOrder[]>(STORAGE_KEYS.HOSTING_ORDERS, INITIAL_HOSTING_ORDERS);
+
+  if (
+    allOrders.some((o) => o.trx_id.toUpperCase() === trimmedTrxId) ||
+    allPayments.some((p) => p.trx_id.toUpperCase() === trimmedTrxId)
+  ) {
+    return { success: false, error: 'এই TrxID আগেই জমা দেওয়া হয়েছে।' };
+  }
+
+  const newOrder: HostingOrder = {
+    id: 'host-' + Date.now(),
+    user_id: orderInput.user_id,
+    package_id: orderInput.package_id,
+    package_name: orderInput.package_name,
+    storage_gb: orderInput.storage_gb,
+    amount: orderInput.amount,
+    method: orderInput.method,
+    sender_number: orderInput.sender_number.trim(),
+    trx_id: trimmedTrxId,
+    domain_or_note: orderInput.domain_or_note?.trim() || '',
+    status: 'pending',
+    created_at: new Date().toISOString(),
+    user: orderInput.user_info
+  };
+
+  allOrders.unshift(newOrder);
+  setLocalData(STORAGE_KEYS.HOSTING_ORDERS, allOrders);
+  return { success: true, order: newOrder };
+}
+
+export async function updateHostingOrderStatus(
+  orderId: string,
+  status: 'approved' | 'rejected',
+  admin_note?: string
+): Promise<HostingOrder | null> {
+  const now = new Date();
+  const reviewed_at = now.toISOString();
+  const activated_at = status === 'approved' ? reviewed_at : undefined;
+  const expiresDate = new Date(now);
+  expiresDate.setFullYear(expiresDate.getFullYear() + 1);
+  const expires_at = status === 'approved' ? expiresDate.toISOString() : undefined;
+
+  if (isSupabaseConfigured) {
+    try {
+      const updatePayload: any = {
+        status,
+        reviewed_at,
+        ...(admin_note !== undefined ? { admin_note } : {})
+      };
+      if (status === 'approved') {
+        updatePayload.activated_at = activated_at;
+        updatePayload.expires_at = expires_at;
+      }
+
+      const { data, error } = await supabase
+        .from('hosting_orders')
+        .update(updatePayload)
+        .eq('id', orderId)
+        .select()
+        .single();
+
+      if (!error && data) {
+        return data;
+      }
+    } catch (e) {
+      console.warn('Supabase update hosting order error, falling back to local', e);
+    }
+  }
+
+  const all = getLocalData<HostingOrder[]>(STORAGE_KEYS.HOSTING_ORDERS, INITIAL_HOSTING_ORDERS);
+  const index = all.findIndex((o) => o.id === orderId);
+  if (index === -1) return null;
+
+  all[index] = {
+    ...all[index],
+    status,
+    reviewed_at,
+    activated_at: status === 'approved' ? activated_at : all[index].activated_at,
+    expires_at: status === 'approved' ? expires_at : all[index].expires_at,
+    admin_note: status === 'rejected' ? admin_note : all[index].admin_note
+  };
+
+  setLocalData(STORAGE_KEYS.HOSTING_ORDERS, all);
+  return all[index];
 }
