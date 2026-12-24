@@ -550,8 +550,77 @@ export async function removeStorageFile(bucket: 'theme-images' | 'theme-zips', p
   }
 }
 
+const HOSTING_META_PREFIX = 'HOSTING_META::';
+
+function isHostingMetaNote(note?: string | null): boolean {
+  return typeof note === 'string' && note.startsWith(HOSTING_META_PREFIX);
+}
+
+function serializeHostingMeta(meta: {
+  package_id: string;
+  package_name: string;
+  storage_gb: number;
+  domain_or_note?: string;
+  site_url?: string;
+  custom_domain?: string;
+  netlify_email?: string;
+  dns_records?: string;
+  ssl_status?: 'active' | 'provisioning' | 'pending';
+  deploy_status?: 'live' | 'setting_up' | 'suspended';
+  admin_setup_note?: string;
+  activated_at?: string;
+  expires_at?: string;
+  reject_reason?: string;
+}): string {
+  return HOSTING_META_PREFIX + JSON.stringify(meta);
+}
+
+function parseHostingFromPaymentRow(row: any): HostingOrder {
+  let meta: any = {};
+  try {
+    if (isHostingMetaNote(row.admin_note)) {
+      meta = JSON.parse(row.admin_note.slice(HOSTING_META_PREFIX.length));
+    }
+  } catch {
+    meta = {};
+  }
+
+  return {
+    id: row.id,
+    user_id: row.user_id,
+    package_id: meta.package_id || 'pro-10gb',
+    package_name: meta.package_name || 'Netlify হোস্টিং',
+    storage_gb: Number(meta.storage_gb) || 10,
+    amount: Number(row.amount) || 1499,
+    method: row.method,
+    sender_number: row.sender_number,
+    trx_id: row.trx_id,
+    domain_or_note: meta.domain_or_note || '',
+    site_url: meta.site_url || '',
+    custom_domain: meta.custom_domain || '',
+    netlify_email: meta.netlify_email || '',
+    dns_records: meta.dns_records || '',
+    ssl_status: meta.ssl_status || (row.status === 'approved' ? 'active' : 'pending'),
+    deploy_status: meta.deploy_status || (row.status === 'approved' ? 'live' : 'setting_up'),
+    admin_setup_note: meta.admin_setup_note || '',
+    status: row.status,
+    admin_note: meta.reject_reason || '',
+    activated_at: meta.activated_at,
+    expires_at: meta.expires_at,
+    created_at: row.created_at,
+    reviewed_at: row.reviewed_at,
+    user: row.profiles
+      ? {
+          full_name: row.profiles.full_name,
+          email: row.profiles.email,
+          phone: row.profiles.phone
+        }
+      : row.user
+  };
+}
+
 // -----------------------------------------------------------------------------
-// Payments
+// Payments (Strictly excludes HOSTING_META:: rows)
 // -----------------------------------------------------------------------------
 export async function fetchAllPayments(): Promise<Payment[]> {
   if (isSupabaseConfigured) {
@@ -562,16 +631,18 @@ export async function fetchAllPayments(): Promise<Payment[]> {
         .order('created_at', { ascending: false });
 
       if (!error && data) {
-        return data.map((p) => ({
-          ...p,
-          user: p.profiles
-            ? {
-                full_name: p.profiles.full_name,
-                email: p.profiles.email,
-                phone: p.profiles.phone
-              }
-            : undefined
-        }));
+        return data
+          .filter((p) => !isHostingMetaNote(p.admin_note))
+          .map((p) => ({
+            ...p,
+            user: p.profiles
+              ? {
+                  full_name: p.profiles.full_name,
+                  email: p.profiles.email,
+                  phone: p.profiles.phone
+                }
+              : undefined
+          }));
       }
     } catch (e) {
       console.warn('Supabase all payments query error, falling back to local', e);
@@ -590,7 +661,7 @@ export async function fetchUserPayments(userId: string): Promise<Payment[]> {
         .eq('user_id', userId)
         .order('created_at', { ascending: false });
       if (!error && data) {
-        return data;
+        return data.filter((p) => !isHostingMetaNote(p.admin_note));
       }
     } catch (e) {
       console.warn('Supabase user payments query error, falling back to local', e);
@@ -758,10 +829,40 @@ Nexbit Live (সর্বস্বত্ব সংরক্ষিত)
 }
 
 // -----------------------------------------------------------------------------
-// Netlify Hosting Orders (1-Year Validity)
+// Netlify Hosting Orders (1-Year Validity + Full Hosting Management)
 // -----------------------------------------------------------------------------
+const HOSTING_OVERRIDES_KEY = 'nexbit_hosting_user_overrides';
+
+function getHostingOverrides(): Record<string, Partial<HostingOrder>> {
+  return getLocalData<Record<string, Partial<HostingOrder>>>(HOSTING_OVERRIDES_KEY, {});
+}
+
+function setHostingOverride(orderId: string, patch: Partial<HostingOrder>) {
+  const current = getHostingOverrides();
+  current[orderId] = { ...(current[orderId] || {}), ...patch };
+  setLocalData(HOSTING_OVERRIDES_KEY, current);
+}
+
+function mergeHostingOrders(lists: HostingOrder[][]): HostingOrder[] {
+  const map = new Map<string, HostingOrder>();
+  for (const list of lists) {
+    for (const item of list) {
+      const key = item.trx_id ? item.trx_id.toUpperCase() : item.id;
+      if (!map.has(key)) {
+        map.set(key, item);
+      }
+    }
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+  );
+}
+
 export async function fetchAllHostingOrders(): Promise<HostingOrder[]> {
+  const collected: HostingOrder[][] = [];
+
   if (isSupabaseConfigured) {
+    // 1. Try dedicated hosting_orders table if available
     try {
       const { data, error } = await supabase
         .from('hosting_orders')
@@ -769,26 +870,53 @@ export async function fetchAllHostingOrders(): Promise<HostingOrder[]> {
         .order('created_at', { ascending: false });
 
       if (!error && data) {
-        return data.map((o: any) => ({
-          ...o,
-          user: o.profiles
-            ? {
-                full_name: o.profiles.full_name,
-                email: o.profiles.email,
-                phone: o.profiles.phone
-              }
-            : undefined
-        }));
+        collected.push(
+          data.map((o: any) => ({
+            ...o,
+            user: o.profiles
+              ? {
+                  full_name: o.profiles.full_name,
+                  email: o.profiles.email,
+                  phone: o.profiles.phone
+                }
+              : undefined
+          }))
+        );
+      }
+    } catch {
+      // ignore if hosting_orders table doesn't exist yet
+    }
+
+    // 2. Also fetch hosting orders stored in Supabase payments table via HOSTING_META::
+    try {
+      const { data: payRows, error: payErr } = await supabase
+        .from('payments')
+        .select('*, profiles(full_name, email, phone)')
+        .like('admin_note', `${HOSTING_META_PREFIX}%`)
+        .order('created_at', { ascending: false });
+
+      if (!payErr && payRows) {
+        collected.push(payRows.map(parseHostingFromPaymentRow));
       }
     } catch (e) {
-      console.warn('Supabase hosting orders query error, falling back to local', e);
+      console.warn('Supabase payments hosting bridge query error', e);
     }
+
+    const localOrders = getLocalData<HostingOrder[]>(STORAGE_KEYS.HOSTING_ORDERS, INITIAL_HOSTING_ORDERS);
+    if (localOrders.length > 0) {
+      collected.push(localOrders);
+    }
+
+    return mergeHostingOrders(collected);
   }
 
   return getLocalData<HostingOrder[]>(STORAGE_KEYS.HOSTING_ORDERS, INITIAL_HOSTING_ORDERS);
 }
 
 export async function fetchUserHostingOrders(userId: string): Promise<HostingOrder[]> {
+  const collected: HostingOrder[][] = [];
+  const overrides = getHostingOverrides();
+
   if (isSupabaseConfigured) {
     try {
       const { data, error } = await supabase
@@ -798,11 +926,36 @@ export async function fetchUserHostingOrders(userId: string): Promise<HostingOrd
         .order('created_at', { ascending: false });
 
       if (!error && data) {
-        return data;
+        collected.push(data);
+      }
+    } catch {
+      // ignore if hosting_orders table doesn't exist
+    }
+
+    try {
+      const { data: payRows, error: payErr } = await supabase
+        .from('payments')
+        .select('*')
+        .eq('user_id', userId)
+        .like('admin_note', `${HOSTING_META_PREFIX}%`)
+        .order('created_at', { ascending: false });
+
+      if (!payErr && payRows) {
+        collected.push(payRows.map(parseHostingFromPaymentRow));
       }
     } catch (e) {
-      console.warn('Supabase user hosting orders query error, falling back to local', e);
+      console.warn('Supabase user hosting bridge query error', e);
     }
+
+    const localOrders = getLocalData<HostingOrder[]>(STORAGE_KEYS.HOSTING_ORDERS, INITIAL_HOSTING_ORDERS).filter(
+      (o) => o.user_id === userId
+    );
+    if (localOrders.length > 0) {
+      collected.push(localOrders);
+    }
+    return mergeHostingOrders(collected).map((o) =>
+      overrides[o.id] ? { ...o, ...overrides[o.id] } : o
+    );
   }
 
   const all = getLocalData<HostingOrder[]>(STORAGE_KEYS.HOSTING_ORDERS, INITIAL_HOSTING_ORDERS);
@@ -824,6 +977,22 @@ export async function submitHostingOrder(orderInput: {
   const trimmedTrxId = orderInput.trx_id.trim().toUpperCase();
 
   if (isSupabaseConfigured) {
+    // Check duplicates in payments table first (always exists in Supabase)
+    try {
+      const { data: existingPay } = await supabase
+        .from('payments')
+        .select('id')
+        .eq('trx_id', trimmedTrxId)
+        .maybeSingle();
+
+      if (existingPay) {
+        return { success: false, error: 'এই TrxID আগেই ব্যবহার করা হয়েছে।' };
+      }
+    } catch {
+      // ignore
+    }
+
+    // Check duplicates in hosting_orders table if it exists
     try {
       const { data: existingHosting } = await supabase
         .from('hosting_orders')
@@ -834,17 +1003,12 @@ export async function submitHostingOrder(orderInput: {
       if (existingHosting) {
         return { success: false, error: 'এই TrxID আগেই জমা দেওয়া হয়েছে।' };
       }
+    } catch {
+      // ignore
+    }
 
-      const { data: existingPay } = await supabase
-        .from('payments')
-        .select('id')
-        .eq('trx_id', trimmedTrxId)
-        .maybeSingle();
-
-      if (existingPay) {
-        return { success: false, error: 'এই TrxID আগেই ব্যবহার করা হয়েছে।' };
-      }
-
+    // Try inserting into dedicated hosting_orders table
+    try {
       const { data, error } = await supabase
         .from('hosting_orders')
         .insert([
@@ -858,6 +1022,9 @@ export async function submitHostingOrder(orderInput: {
             sender_number: orderInput.sender_number.trim(),
             trx_id: trimmedTrxId,
             domain_or_note: orderInput.domain_or_note?.trim() || '',
+            custom_domain: orderInput.domain_or_note?.trim() || '',
+            ssl_status: 'pending',
+            deploy_status: 'setting_up',
             status: 'pending'
           }
         ])
@@ -867,15 +1034,51 @@ export async function submitHostingOrder(orderInput: {
       if (!error && data) {
         return { success: true, order: data };
       }
-      if (error && !error.message?.includes('hosting_orders')) {
-        return { success: false, error: error.message };
+    } catch {
+      // fall through to Supabase payments bridge
+    }
+
+    // Bridge fallback: Store directly in Supabase `payments` table with HOSTING_META::
+    // Ensures 100% real-time sync to Admin Panel even if `hosting_orders` table wasn't created in SQL yet!
+    try {
+      const metaString = serializeHostingMeta({
+        package_id: orderInput.package_id,
+        package_name: orderInput.package_name,
+        storage_gb: orderInput.storage_gb,
+        domain_or_note: orderInput.domain_or_note?.trim() || '',
+        custom_domain: orderInput.domain_or_note?.trim() || '',
+        ssl_status: 'pending',
+        deploy_status: 'setting_up'
+      });
+
+      const { data: bridgedRow, error: bridgeErr } = await supabase
+        .from('payments')
+        .insert([
+          {
+            user_id: orderInput.user_id,
+            method: orderInput.method,
+            sender_number: orderInput.sender_number.trim(),
+            trx_id: trimmedTrxId,
+            amount: orderInput.amount,
+            status: 'pending',
+            admin_note: metaString
+          }
+        ])
+        .select()
+        .single();
+
+      if (!bridgeErr && bridgedRow) {
+        return { success: true, order: parseHostingFromPaymentRow(bridgedRow) };
+      }
+      if (bridgeErr) {
+        return { success: false, error: bridgeErr.message };
       }
     } catch (e: any) {
-      console.warn('Supabase hosting order insert error, falling back to local', e);
+      console.warn('Supabase hosting bridge insert error, falling back to local', e);
     }
   }
 
-  // Local check across payments and hosting orders
+  // Local fallback when Supabase is not configured
   const allPayments = getLocalData<Payment[]>(STORAGE_KEYS.PAYMENTS, INITIAL_PAYMENTS);
   const allOrders = getLocalData<HostingOrder[]>(STORAGE_KEYS.HOSTING_ORDERS, INITIAL_HOSTING_ORDERS);
 
@@ -897,6 +1100,9 @@ export async function submitHostingOrder(orderInput: {
     sender_number: orderInput.sender_number.trim(),
     trx_id: trimmedTrxId,
     domain_or_note: orderInput.domain_or_note?.trim() || '',
+    custom_domain: orderInput.domain_or_note?.trim() || '',
+    ssl_status: 'pending',
+    deploy_status: 'setting_up',
     status: 'pending',
     created_at: new Date().toISOString(),
     user: orderInput.user_info
@@ -919,7 +1125,10 @@ export async function updateHostingOrderStatus(
   expiresDate.setFullYear(expiresDate.getFullYear() + 1);
   const expires_at = status === 'approved' ? expiresDate.toISOString() : undefined;
 
+  const defaultDns = 'A Record: 75.2.60.5 | CNAME: apex-loadbalancer.netlify.com';
+
   if (isSupabaseConfigured) {
+    // 1. Try dedicated hosting_orders table
     try {
       const updatePayload: any = {
         status,
@@ -929,20 +1138,78 @@ export async function updateHostingOrderStatus(
       if (status === 'approved') {
         updatePayload.activated_at = activated_at;
         updatePayload.expires_at = expires_at;
+        updatePayload.ssl_status = 'active';
+        updatePayload.deploy_status = 'live';
+        updatePayload.dns_records = defaultDns;
       }
 
       const { data, error } = await supabase
         .from('hosting_orders')
         .update(updatePayload)
         .eq('id', orderId)
-        .select()
+        .select('*, profiles(full_name, email, phone)')
         .single();
 
       if (!error && data) {
-        return data;
+        return {
+          ...data,
+          user: (data as any).profiles
+            ? {
+                full_name: (data as any).profiles.full_name,
+                email: (data as any).profiles.email,
+                phone: (data as any).profiles.phone
+              }
+            : undefined
+        };
+      }
+    } catch {
+      // fall through to payments bridge
+    }
+
+    // 2. Try updating bridged row in Supabase `payments` table
+    try {
+      const { data: existingRow } = await supabase
+        .from('payments')
+        .select('*')
+        .eq('id', orderId)
+        .maybeSingle();
+
+      if (existingRow && isHostingMetaNote(existingRow.admin_note)) {
+        const parsed = parseHostingFromPaymentRow(existingRow);
+        const updatedMeta = serializeHostingMeta({
+          package_id: parsed.package_id,
+          package_name: parsed.package_name,
+          storage_gb: parsed.storage_gb,
+          domain_or_note: parsed.domain_or_note,
+          site_url: parsed.site_url,
+          custom_domain: parsed.custom_domain,
+          netlify_email: parsed.netlify_email,
+          dns_records: parsed.dns_records || (status === 'approved' ? defaultDns : ''),
+          ssl_status: status === 'approved' ? 'active' : parsed.ssl_status,
+          deploy_status: status === 'approved' ? 'live' : parsed.deploy_status,
+          admin_setup_note: parsed.admin_setup_note,
+          activated_at: status === 'approved' ? activated_at : parsed.activated_at,
+          expires_at: status === 'approved' ? expires_at : parsed.expires_at,
+          reject_reason: status === 'rejected' ? admin_note : parsed.admin_note
+        });
+
+        const { data: updatedPay, error: upErr } = await supabase
+          .from('payments')
+          .update({
+            status,
+            reviewed_at,
+            admin_note: updatedMeta
+          })
+          .eq('id', orderId)
+          .select('*, profiles(full_name, email, phone)')
+          .single();
+
+        if (!upErr && updatedPay) {
+          return parseHostingFromPaymentRow(updatedPay);
+        }
       }
     } catch (e) {
-      console.warn('Supabase update hosting order error, falling back to local', e);
+      console.warn('Supabase update hosting bridge error, falling back to local', e);
     }
   }
 
@@ -956,9 +1223,119 @@ export async function updateHostingOrderStatus(
     reviewed_at,
     activated_at: status === 'approved' ? activated_at : all[index].activated_at,
     expires_at: status === 'approved' ? expires_at : all[index].expires_at,
+    ssl_status: status === 'approved' ? 'active' : all[index].ssl_status,
+    deploy_status: status === 'approved' ? 'live' : all[index].deploy_status,
+    dns_records: all[index].dns_records || (status === 'approved' ? defaultDns : ''),
     admin_note: status === 'rejected' ? admin_note : all[index].admin_note
   };
 
   setLocalData(STORAGE_KEYS.HOSTING_ORDERS, all);
   return all[index];
+}
+
+export async function updateHostingOrderDetails(
+  orderId: string,
+  updates: Partial<
+    Pick<
+      HostingOrder,
+      | 'site_url'
+      | 'custom_domain'
+      | 'domain_or_note'
+      | 'netlify_email'
+      | 'dns_records'
+      | 'ssl_status'
+      | 'deploy_status'
+      | 'admin_setup_note'
+      | 'expires_at'
+    >
+  >,
+  fallbackSnapshot?: HostingOrder
+): Promise<HostingOrder | null> {
+  if (isSupabaseConfigured) {
+    // 1. Try dedicated hosting_orders table
+    try {
+      const { data, error } = await supabase
+        .from('hosting_orders')
+        .update(updates)
+        .eq('id', orderId)
+        .select('*, profiles(full_name, email, phone)')
+        .single();
+
+      if (!error && data) {
+        return {
+          ...data,
+          user: (data as any).profiles
+            ? {
+                full_name: (data as any).profiles.full_name,
+                email: (data as any).profiles.email,
+                phone: (data as any).profiles.phone
+              }
+            : undefined
+        };
+      }
+    } catch {
+      // fall through to payments bridge
+    }
+
+    // 2. Try updating bridged row in Supabase `payments` table (succeeds for Admins)
+    try {
+      const { data: existingRow } = await supabase
+        .from('payments')
+        .select('*')
+        .eq('id', orderId)
+        .maybeSingle();
+
+      if (existingRow && isHostingMetaNote(existingRow.admin_note)) {
+        const parsed = parseHostingFromPaymentRow(existingRow);
+        const merged = { ...parsed, ...updates };
+        const updatedMeta = serializeHostingMeta({
+          package_id: merged.package_id,
+          package_name: merged.package_name,
+          storage_gb: merged.storage_gb,
+          domain_or_note: merged.domain_or_note,
+          site_url: merged.site_url,
+          custom_domain: merged.custom_domain,
+          netlify_email: merged.netlify_email,
+          dns_records: merged.dns_records,
+          ssl_status: merged.ssl_status,
+          deploy_status: merged.deploy_status,
+          admin_setup_note: merged.admin_setup_note,
+          activated_at: merged.activated_at,
+          expires_at: merged.expires_at,
+          reject_reason: merged.admin_note
+        });
+
+        const { data: updatedPay, error: upErr } = await supabase
+          .from('payments')
+          .update({ admin_note: updatedMeta })
+          .eq('id', orderId)
+          .select('*, profiles(full_name, email, phone)')
+          .single();
+
+        if (!upErr && updatedPay) {
+          return parseHostingFromPaymentRow(updatedPay);
+        }
+      }
+    } catch (e) {
+      console.warn('Supabase update hosting details error, falling back to local', e);
+    }
+  }
+
+  const all = getLocalData<HostingOrder[]>(STORAGE_KEYS.HOSTING_ORDERS, INITIAL_HOSTING_ORDERS);
+  const index = all.findIndex((o) => o.id === orderId);
+  if (index !== -1) {
+    all[index] = {
+      ...all[index],
+      ...updates
+    };
+    setLocalData(STORAGE_KEYS.HOSTING_ORDERS, all);
+    return all[index];
+  }
+
+  // Fallback override when order lives in Supabase `payments` bridge and user (non-admin) edits custom_domain
+  setHostingOverride(orderId, updates);
+  if (fallbackSnapshot) {
+    return { ...fallbackSnapshot, ...updates };
+  }
+  return null;
 }

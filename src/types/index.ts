@@ -74,6 +74,13 @@ export interface HostingOrder {
   sender_number: string;
   trx_id: string;
   domain_or_note?: string;
+  site_url?: string;
+  custom_domain?: string;
+  netlify_email?: string;
+  dns_records?: string;
+  ssl_status?: 'active' | 'provisioning' | 'pending';
+  deploy_status?: 'live' | 'setting_up' | 'suspended';
+  admin_setup_note?: string;
   status: 'pending' | 'approved' | 'rejected';
   admin_note?: string;
   activated_at?: string;

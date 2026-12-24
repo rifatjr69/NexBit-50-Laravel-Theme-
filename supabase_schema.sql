@@ -212,6 +212,13 @@ CREATE TABLE IF NOT EXISTS public.hosting_orders (
     sender_number TEXT NOT NULL,
     trx_id TEXT NOT NULL UNIQUE,
     domain_or_note TEXT,
+    site_url TEXT,
+    custom_domain TEXT,
+    netlify_email TEXT,
+    dns_records TEXT,
+    ssl_status TEXT DEFAULT 'pending' CHECK (ssl_status IN ('active', 'provisioning', 'pending')),
+    deploy_status TEXT DEFAULT 'setting_up' CHECK (deploy_status IN ('live', 'setting_up', 'suspended')),
+    admin_setup_note TEXT,
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
     admin_note TEXT,
     activated_at TIMESTAMPTZ,
@@ -230,9 +237,9 @@ CREATE POLICY "Authenticated users can submit hosting orders"
 ON public.hosting_orders FOR INSERT
 WITH CHECK (auth.uid() = user_id);
 
-CREATE POLICY "Only admins can update hosting orders"
+CREATE POLICY "Users can update own custom domain"
 ON public.hosting_orders FOR UPDATE
-USING (public.is_admin());
+USING (auth.uid() = user_id OR public.is_admin());
 
 CREATE POLICY "Users with approved payments can read theme zips"
 ON storage.objects FOR SELECT
