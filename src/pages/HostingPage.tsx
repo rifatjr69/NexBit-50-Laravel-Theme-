@@ -7,7 +7,7 @@ import { HostingPackage } from '../types';
 import { submitHostingOrder } from '../services/dataService';
 import { formatBengaliCurrency, formatBengaliDate, formatShortBengaliDate, toBengaliNumber } from '../utils/bengali';
 import { NetlifyBrandMark } from '../components/HostingShowcaseSection';
-import { PaymentWelcomeModal } from '../components/PaymentWelcomeModal';
+import { saveWelcomeOrderState, WelcomeOrderPayload } from './WelcomePage';
 import {
   Check,
   CheckCircle2,
@@ -47,12 +47,6 @@ export const HostingPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [copied, setCopied] = useState(false);
-  const [welcomeModalData, setWelcomeModalData] = useState<{
-    planName: string;
-    amount: number;
-    method: 'bkash' | 'nagad';
-    trxId: string;
-  } | null>(null);
 
   const checkoutSectionRef = useRef<HTMLDivElement>(null);
   const alertRef = useRef<HTMLDivElement>(null);
@@ -131,19 +125,23 @@ export const HostingPage: React.FC = () => {
         setErrorMsg(res.error || 'হোস্টিং অর্ডার জমা দিতে সমস্যা হয়েছে।');
       } else {
         const submittedTrx = trxId.trim().toUpperCase();
-        setSuccessMsg(
-          'হোস্টিং অর্ডার সফলভাবে জমা হয়েছে! অ্যাডমিন অনুমোদন করলেই আপনার প্রোফাইলে ১ বছরের মেয়াদ সক্রিয় হয়ে যাবে।'
-        );
-        setWelcomeModalData({
-          planName: `${selectedPkg.name} (${selectedPkg.storage_label})`,
+        const welcomePayload: WelcomeOrderPayload = {
+          orderType: 'hosting',
+          planOrItemName: `${selectedPkg.name} (${selectedPkg.storage_label})`,
           amount: selectedPkg.price,
           method,
-          trxId: submittedTrx
-        });
+          trxId: submittedTrx,
+          senderNumber: senderNumber.trim(),
+          domainOrNote: domainOrNote.trim(),
+          validityLabel: '১ বছর (৩৬৫ দিন)',
+          createdAt: new Date().toISOString()
+        };
+        saveWelcomeOrderState(welcomePayload);
         setSenderNumber('');
         setTrxId('');
         setDomainOrNote('');
         await refreshHostingOrders();
+        navigate('/welcome', { state: welcomePayload });
       }
     } catch (err: any) {
       setErrorMsg(err.message || 'একটি ত্রুটি ঘটেছে।');
@@ -726,22 +724,6 @@ export const HostingPage: React.FC = () => {
         )}
       </section>
 
-      {/* Celebratory Welcome & Confetti Modal after Payment */}
-      <PaymentWelcomeModal
-        isOpen={Boolean(welcomeModalData)}
-        onClose={() => setWelcomeModalData(null)}
-        userName={user?.full_name}
-        title="পেমেন্ট সফলভাবে জমা হয়েছে!"
-        subtitle="Netlify প্রিমিয়াম হোস্টিং পরিবারে আপনাকে স্বাগতম। আপনার ১ বছর মেয়াদী হোস্টিং অর্ডারটি এখন যাচাইয়ের অপেক্ষায় রয়েছে।"
-        planOrItemName={welcomeModalData?.planName || ''}
-        amount={welcomeModalData?.amount || 0}
-        method={welcomeModalData?.method || 'bkash'}
-        trxId={welcomeModalData?.trxId || ''}
-        validityLabel="১ বছর (৩৬৫ দিন)"
-        accentColor="teal"
-        primaryActionTo="/profile"
-        primaryActionLabel="প্রোফাইলে মেয়াদ দেখুন"
-      />
     </div>
   );
 };

@@ -1,15 +1,16 @@
 import React, { useState, useRef } from 'react';
-import { Navigate, Link } from 'react-router-dom';
+import { Navigate, Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import { submitPayment } from '../services/dataService';
 import { formatBengaliCurrency, formatShortBengaliDate } from '../utils/bengali';
-import { PaymentWelcomeModal } from '../components/PaymentWelcomeModal';
+import { saveWelcomeOrderState, WelcomeOrderPayload } from './WelcomePage';
 import { Copy, Check, CheckCircle2, AlertCircle, Clock, ShieldCheck, Loader2 } from 'lucide-react';
 
 export const PaymentPage: React.FC = () => {
   const { user, loading, hasApprovedPayment, userPayments, refreshPayments } = useAuth();
   const { settings } = useSettings();
+  const navigate = useNavigate();
 
   const [method, setMethod] = useState<'bkash' | 'nagad'>('bkash');
   const [senderNumber, setSenderNumber] = useState('');
@@ -18,11 +19,6 @@ export const PaymentPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [copied, setCopied] = useState(false);
-  const [welcomeModalData, setWelcomeModalData] = useState<{
-    amount: number;
-    method: 'bkash' | 'nagad';
-    trxId: string;
-  } | null>(null);
 
   const formAlertRef = useRef<HTMLDivElement>(null);
 
@@ -74,15 +70,21 @@ export const PaymentPage: React.FC = () => {
         setErrorMsg(res.error || 'পেমেন্ট জমা দিতে সমস্যা হয়েছে।');
       } else {
         const submittedTrx = trxId.trim().toUpperCase();
-        setSuccessMsg('পেমেন্ট সফলভাবে জমা হয়েছে! অ্যাডমিন যাচাই করলেই প্যাকটি আনলক হবে।');
-        setWelcomeModalData({
+        const welcomePayload: WelcomeOrderPayload = {
+          orderType: 'theme',
+          planOrItemName: '৫০+ প্রিমিয়াম Laravel থিম প্যাক',
           amount: settings.price || 2990,
           method,
-          trxId: submittedTrx
-        });
+          trxId: submittedTrx,
+          senderNumber: senderNumber.trim(),
+          validityLabel: 'লাইফটাইম অ্যাক্সেস',
+          createdAt: new Date().toISOString()
+        };
+        saveWelcomeOrderState(welcomePayload);
         setSenderNumber('');
         setTrxId('');
         await refreshPayments();
+        navigate('/welcome', { state: welcomePayload });
       }
     } catch (err: any) {
       setErrorMsg(err.message || 'একটি ত্রুটি ঘটেছে।');
@@ -416,22 +418,6 @@ export const PaymentPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Celebratory Welcome & Confetti Modal after Payment */}
-      <PaymentWelcomeModal
-        isOpen={Boolean(welcomeModalData)}
-        onClose={() => setWelcomeModalData(null)}
-        userName={user?.full_name}
-        title="পেমেন্ট সফলভাবে জমা হয়েছে!"
-        subtitle="Nexbit Live প্রিমিয়াম মেম্বারশিপে আপনাকে স্বাগতম। অ্যাডমিন যাচাই করলেই ৫০+ Laravel থিম আনলক হয়ে যাবে।"
-        planOrItemName="৫০+ প্রিমিয়াম Laravel থিম প্যাক"
-        amount={welcomeModalData?.amount || settings.price || 2990}
-        method={welcomeModalData?.method || 'bkash'}
-        trxId={welcomeModalData?.trxId || ''}
-        validityLabel="লাইফটাইম অ্যাক্সেস"
-        accentColor="coral"
-        primaryActionTo="/profile"
-        primaryActionLabel="প্রোফাইল দেখুন"
-      />
     </div>
   );
 };

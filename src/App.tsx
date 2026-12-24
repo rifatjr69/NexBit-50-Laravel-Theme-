@@ -13,6 +13,7 @@ import { PaymentPage } from './pages/PaymentPage';
 import { LoginPage } from './pages/LoginPage';
 import { HostingPage } from './pages/HostingPage';
 import { ProfilePage } from './pages/ProfilePage';
+import { WelcomePage } from './pages/WelcomePage';
 import { Loader2 } from 'lucide-react';
 
 // Code splitting: Lazy load AdminDashboard for superior user-side page load speed
@@ -107,6 +108,14 @@ export default function App() {
                 element={
                   <PublicLayout>
                     <ProfilePage />
+                  </PublicLayout>
+                }
+              />
+              <Route
+                path="/welcome"
+                element={
+                  <PublicLayout>
+                    <WelcomePage />
                   </PublicLayout>
                 }
               />
